@@ -110,9 +110,12 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
         let source: WindowDiscoverySource
         var phase: SessionPhase
         var centerAttempts: Int = 0
+        var hasRaised: Bool = false
+        var raiseAttempts: Int = 0
         var sawAlreadyCentered: Bool = false
         var lastSnapshotTitle: String?
         var lastSnapshot: WindowSnapshot?
+        var lastEligibleSize: CGSize?
         var lockedTargetScreenID: UInt32?
         var lastCenteredSize: CGSize?
         var lastVisibleFrame: CGRect?
@@ -962,6 +965,8 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
                 return
             }
 
+            session.lastEligibleSize = size
+
             // Fast-path during stabilization: if size and target visible frame are unchanged,
             // reuse cached targetOrigin and check if still approximately centered.
             let targetOrigin: CGPoint
@@ -975,8 +980,13 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
                     targetOrigin: cachedOrigin
                 ) {
                     session.sawAlreadyCentered = true
-                    advanceStabilization(for: session, app: app)
-                    return
+                    switch raiseWindowIfNeeded(session, prefs: prefs) {
+                    case .abortPermissionDenied, .abortWindowGone:
+                        return
+                    case .raised, .notNeededOrFailed:
+                        advanceStabilization(for: session, app: app)
+                        return
+                    }
                 }
                 targetOrigin = cachedOrigin
             } else {
@@ -986,12 +996,21 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
                        visibleFrame: targetScreen.axVisibleFrame
                    )
                 {
+                    switch raiseWindowIfNeeded(session, prefs: prefs) {
+                    case .abortPermissionDenied, .abortWindowGone:
+                        return
+                    case .raised, .notNeededOrFailed:
+                        break
+                    }
                     if session.centerAttempts == 0 {
+                        let outcome: ActivityOutcome = session.hasRaised
+                            ? .raised(size: size, centeringSkipReason: .alreadyMaximized)
+                            : .skipped(.alreadyMaximized)
                         recordActivity(
                             app: app,
                             windowTitle: snapshot.title,
                             source: session.source,
-                            outcome: .skipped(.alreadyMaximized)
+                            outcome: outcome
                         )
                     }
                     finishSession(session)
@@ -1011,8 +1030,13 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
                     targetOrigin: targetOrigin
                 ) {
                     session.sawAlreadyCentered = true
-                    advanceStabilization(for: session, app: app)
-                    return
+                    switch raiseWindowIfNeeded(session, prefs: prefs) {
+                    case .abortPermissionDenied, .abortWindowGone:
+                        return
+                    case .raised, .notNeededOrFailed:
+                        advanceStabilization(for: session, app: app)
+                        return
+                    }
                 }
             }
 
@@ -1048,6 +1072,16 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
                     }
                 }
 
+                let raisedNow: Bool
+                switch raiseWindowIfNeeded(session, prefs: prefs) {
+                case .abortPermissionDenied, .abortWindowGone:
+                    return
+                case .raised:
+                    raisedNow = true
+                case .notNeededOrFailed:
+                    raisedNow = false
+                }
+
                 recordActivity(
                     app: app,
                     windowTitle: snapshot.title,
@@ -1057,7 +1091,8 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
                         to: targetOrigin,
                         size: size,
                         screenName: targetScreen.name,
-                        attempt: session.centerAttempts
+                        attempt: session.centerAttempts,
+                        raised: raisedNow
                     )
                 )
                 advanceStabilization(for: session, app: app)
@@ -1071,8 +1106,44 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
 
             case .failure:
                 session.centerAttempts += 1
-                advanceStabilization(for: session, app: app)
+                switch raiseWindowIfNeeded(session, prefs: prefs) {
+                case .abortPermissionDenied, .abortWindowGone:
+                    return
+                case .raised, .notNeededOrFailed:
+                    advanceStabilization(for: session, app: app)
+                }
             }
+        }
+    }
+
+    private enum RaiseStepOutcome {
+        case raised
+        case notNeededOrFailed
+        case abortWindowGone
+        case abortPermissionDenied
+    }
+
+    private func raiseWindowIfNeeded(
+        _ session: WindowSession,
+        prefs: AppPreferences
+    ) -> RaiseStepOutcome {
+        guard prefs.raiseNewWindows, !session.hasRaised, session.raiseAttempts < 2 else {
+            return .notNeededOrFailed
+        }
+        session.raiseAttempts += 1
+        switch windowSystem.raise(session.window) {
+        case .success:
+            session.hasRaised = true
+            return .raised
+        case .permissionDenied:
+            finishSession(session)
+            notifyPermissionRevoked()
+            return .abortPermissionDenied
+        case .invalidWindow:
+            finishSession(session)
+            return .abortWindowGone
+        case .failure:
+            return .notNeededOrFailed
         }
     }
 
@@ -1115,11 +1186,14 @@ public final class WindowLifecycleEngine: @unchecked Sendable {
 
         guard nextIndex < config.stabilizationCheckDelays.count else {
             if session.centerAttempts == 0 && session.sawAlreadyCentered {
+                let outcome: ActivityOutcome = session.hasRaised
+                    ? .raised(size: session.lastEligibleSize ?? .zero, centeringSkipReason: .alreadyCentered)
+                    : .skipped(.alreadyCentered)
                 recordActivity(
                     app: app,
                     windowTitle: session.lastSnapshotTitle,
                     source: session.source,
-                    outcome: .skipped(.alreadyCentered)
+                    outcome: outcome
                 )
             }
             finishSession(session)

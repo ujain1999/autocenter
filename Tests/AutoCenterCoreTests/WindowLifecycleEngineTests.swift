@@ -918,6 +918,7 @@ struct WindowLifecycleEngineTests {
             var positionReads = 0
             var titleReads = 0
             var livePruneQueries = 0
+            var raiseCalls = 0
 
             func allExistingCGWindowIDs() -> Set<UInt32> { inner.allExistingCGWindowIDs() }
             func activeCGWindowIDs(forPID pid: Int32) -> Set<UInt32> { inner.activeCGWindowIDs(forPID: pid) }
@@ -952,6 +953,10 @@ struct WindowLifecycleEngineTests {
             }
             func setPosition(_ point: CGPoint, for window: any WindowHandle) -> WindowSetPositionResult {
                 inner.setPosition(point, for: window)
+            }
+            func raise(_ window: any WindowHandle) -> WindowRaiseResult {
+                raiseCalls += 1
+                return inner.raise(window)
             }
         }
 
@@ -1001,12 +1006,247 @@ struct WindowLifecycleEngineTests {
         sched.advance(by: 1.0)
 
         // Default windowScreen mode: 1 full snapshot + 3 lightweight stabilization snapshots,
+        // 1 single raise call (never repeated during stabilization),
         // ZERO full currentInputState() calls, ZERO mouseLocationAX() (CGEvent) calls!
         #expect(ws.fullSnapshots == 1)
         #expect(ws.stabilizationSnapshots == 3)
+        #expect(ws.raiseCalls == 1)
         #expect(ip.fullCalls == 0)
         #expect(ip.mouseLocationCalls == 0)
         #expect(ip.primaryButtonCalls == 1)
         #expect(ip.anyButtonCalls == 3)
+    }
+
+    @Test("New window rises to top once even when stabilization re-centers it")
+    func newWindowRisesOnceAcrossStabilization() {
+        let h = TestHarness()
+        let powerpoint = RunningAppInfo(
+            pid: 400,
+            bundleID: "com.microsoft.Powerpoint",
+            localizedName: "Microsoft PowerPoint",
+            activationPolicy: .regular
+        )
+        final class Collector: @unchecked Sendable {
+            var events: [ActivityEvent] = []
+        }
+        let collector = Collector()
+        h.engine.onActivityEvent = { collector.events.append($0) }
+
+        h.engine.start(runningApps: [h.finder, powerpoint])
+        h.scheduler.drainImmediate()
+
+        let pptHandle = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9901),
+            pid: powerpoint.pid,
+            title: "Q4 Deck.pptx",
+            position: CGPoint(x: 100, y: 100),
+            size: CGSize(width: 1000, height: 700)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: pptHandle)
+        h.scheduler.drainImmediate()
+
+        #expect(h.windowSystem.recordedMoves.count == 1)
+        #expect(h.windowSystem.recordedRaises == [.cgWindowID(9901)])
+        if case let .centered(_, _, _, _, attempt, raised) = collector.events.last?.outcome {
+            #expect(attempt == 1)
+            #expect(raised == true)
+        } else {
+            Issue.record("Expected centered & raised outcome")
+        }
+
+        // App moves itself back off-center during stabilization -> re-centered, NOT raised again
+        h.scheduler.advance(by: 0.08)
+        h.windowSystem.updateWindow(.cgWindowID(9901)) { snap in
+            snap = WindowSnapshot(
+                identity: snap.identity,
+                pid: snap.pid,
+                title: snap.title,
+                position: CGPoint(x: 80, y: 80),
+                size: snap.size
+            )
+        }
+        h.scheduler.advance(by: 0.5)
+
+        #expect(h.windowSystem.recordedMoves.count == 2)
+        #expect(h.windowSystem.recordedRaises == [.cgWindowID(9901)])
+        if case let .centered(_, _, _, _, attempt, raised) = collector.events.last?.outcome {
+            #expect(attempt == 2)
+            #expect(raised == false)
+        } else {
+            Issue.record("Expected stabilized centered outcome without re-raise")
+        }
+    }
+
+    @Test("Maximized new window (e.g. PPT opened from Finder) still rises to the top")
+    func maximizedNewWindowStillRises() {
+        let h = TestHarness()
+        let powerpoint = RunningAppInfo(
+            pid: 401,
+            bundleID: "com.microsoft.Powerpoint",
+            localizedName: "Microsoft PowerPoint",
+            activationPolicy: .regular
+        )
+        final class Collector: @unchecked Sendable {
+            var events: [ActivityEvent] = []
+        }
+        let collector = Collector()
+        h.engine.onActivityEvent = { collector.events.append($0) }
+
+        h.engine.start(runningApps: [h.finder, powerpoint])
+        h.scheduler.drainImmediate()
+
+        // Matches primary visibleFrame (1863x1049) so skipMaximizedWindows skips centering
+        let pptHandle = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9902),
+            pid: powerpoint.pid,
+            title: "Slides.pptx",
+            position: CGPoint(x: 57, y: 31),
+            size: CGSize(width: 1863, height: 1049)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: pptHandle)
+        h.scheduler.advance(by: 0.5)
+
+        #expect(h.windowSystem.recordedMoves.isEmpty)
+        #expect(h.windowSystem.recordedRaises == [.cgWindowID(9902)])
+        #expect(collector.events.last?.outcome == .raised(
+            size: CGSize(width: 1863, height: 1049),
+            centeringSkipReason: .alreadyMaximized
+        ))
+    }
+
+    @Test("Already-centered new window still rises to the top")
+    func alreadyCenteredNewWindowStillRises() {
+        let h = TestHarness()
+        final class Collector: @unchecked Sendable {
+            var events: [ActivityEvent] = []
+        }
+        let collector = Collector()
+        h.engine.onActivityEvent = { collector.events.append($0) }
+
+        h.engine.start(runningApps: [h.finder, h.chrome])
+        h.scheduler.drainImmediate()
+
+        let handle = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9903),
+            pid: h.chrome.pid,
+            title: "Already Centered",
+            position: CGPoint(x: 589, y: 256),
+            size: CGSize(width: 800, height: 600)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: handle)
+        h.scheduler.advance(by: 1.0)
+
+        #expect(h.windowSystem.recordedMoves.isEmpty)
+        #expect(h.windowSystem.recordedRaises == [.cgWindowID(9903)])
+        #expect(collector.events.last?.outcome == .raised(
+            size: CGSize(width: 800, height: 600),
+            centeringSkipReason: .alreadyCentered
+        ))
+    }
+
+    @Test("Disabling raiseNewWindows preference centers without raising")
+    func raiseNewWindowsPreferenceOff() {
+        let h = TestHarness()
+        h.preferencesStore.update { $0.raiseNewWindows = false }
+        h.engine.start(runningApps: [h.finder])
+        h.scheduler.drainImmediate()
+
+        let handle = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9904),
+            pid: h.finder.pid,
+            position: CGPoint(x: 100, y: 100),
+            size: CGSize(width: 800, height: 600)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: handle)
+        h.scheduler.advance(by: 1.0)
+
+        #expect(h.windowSystem.recordedMoves.count == 1)
+        #expect(h.windowSystem.recordedRaises.isEmpty)
+    }
+
+    @Test("Pre-existing windows and tab tear-off drags are never raised")
+    func preExistingAndTabDragNotRaised() {
+        let h = TestHarness()
+        h.windowSystem.existingCGWindowIDs = [9905]
+        let existing = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9905),
+            pid: h.finder.pid,
+            position: CGPoint(x: 100, y: 100),
+            size: CGSize(width: 800, height: 600)
+        ))
+
+        h.engine.start(runningApps: [h.finder, h.chrome])
+        h.scheduler.drainImmediate()
+
+        h.windowSystem.emit(.axFocusedWindowChanged, for: existing)
+        h.engine.handleAppActivated(h.finder)
+        h.scheduler.advance(by: 0.5)
+        #expect(h.windowSystem.recordedRaises.isEmpty)
+
+        // Tab tear-off drag (mouse held down)
+        h.inputProvider.state = InputStateSnapshot(
+            isPrimaryMouseButtonDown: true,
+            isAnyMouseButtonDown: true,
+            mouseLocationAX: CGPoint(x: 400, y: 120)
+        )
+        let tornTab = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9906),
+            pid: h.chrome.pid,
+            position: CGPoint(x: 200, y: 100),
+            size: CGSize(width: 900, height: 650)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: tornTab)
+        h.scheduler.advance(by: 0.5)
+        #expect(h.windowSystem.recordedRaises.isEmpty)
+    }
+
+    @Test("Permission revocation during raise stops engine and notifies callback")
+    func permissionRevocationOnRaise() {
+        let h = TestHarness()
+        final class Flag: @unchecked Sendable { var called = false }
+        let flag = Flag()
+        h.engine.onPermissionRevoked = { flag.called = true }
+
+        h.engine.start(runningApps: [h.finder])
+        h.scheduler.drainImmediate()
+
+        h.windowSystem.raiseOverride = { _ in .permissionDenied }
+        let handle = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9907),
+            pid: h.finder.pid,
+            position: CGPoint(x: 100, y: 100),
+            size: CGSize(width: 800, height: 600)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: handle)
+        h.scheduler.drainImmediate()
+
+        #expect(flag.called)
+        #expect(h.windowSystem.attachedPIDs.isEmpty)
+    }
+
+    @Test("Transient raise failure retries once during stabilization then stops")
+    func transientRaiseFailureRetriesOnce() {
+        let h = TestHarness()
+        h.engine.start(runningApps: [h.chrome])
+        h.scheduler.drainImmediate()
+
+        final class Counter: @unchecked Sendable { var count = 0 }
+        let counter = Counter()
+        h.windowSystem.raiseOverride = { _ in
+            counter.count += 1
+            return counter.count == 1 ? .failure(code: -25204) : .success
+        }
+
+        let handle = h.windowSystem.addWindow(WindowSnapshot(
+            identity: .cgWindowID(9908),
+            pid: h.chrome.pid,
+            position: CGPoint(x: 100, y: 100),
+            size: CGSize(width: 800, height: 600)
+        ))
+        h.windowSystem.emit(.axWindowCreated, for: handle)
+        h.scheduler.advance(by: 1.0)
+
+        // Attempt 1 failed, stabilization retry #1 succeeded, subsequent checks did not re-raise
+        #expect(h.windowSystem.recordedRaises == [.cgWindowID(9908), .cgWindowID(9908)])
     }
 }

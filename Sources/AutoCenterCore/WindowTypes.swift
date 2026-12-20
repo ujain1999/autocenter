@@ -253,7 +253,8 @@ public enum WindowDiscoverySource: String, Sendable {
 }
 
 public enum ActivityOutcome: Equatable, Sendable {
-    case centered(from: CGPoint, to: CGPoint, size: CGSize, screenName: String, attempt: Int)
+    case centered(from: CGPoint, to: CGPoint, size: CGSize, screenName: String, attempt: Int, raised: Bool = false)
+    case raised(size: CGSize, centeringSkipReason: WindowSkipReason)
     case skipped(WindowSkipReason)
 }
 

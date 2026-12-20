@@ -15,6 +15,13 @@ public enum WindowSetPositionResult: Equatable, Sendable {
     case failure(code: Int32)
 }
 
+public enum WindowRaiseResult: Equatable, Sendable {
+    case success
+    case permissionDenied
+    case invalidWindow
+    case failure(code: Int32)
+}
+
 public enum WindowSnapshotResult: Equatable, Sendable {
     case snapshot(WindowSnapshot)
     case notFound
@@ -70,9 +77,17 @@ public protocol WindowSystemProvider: AnyObject, Sendable {
 
     /// Sets the window's top-left AX position.
     func setPosition(_ point: CGPoint, for window: any WindowHandle) -> WindowSetPositionResult
+
+    /// Raises the window to the top of its application's window stack and activates its owning
+    /// application so the window rises above other applications.
+    func raise(_ window: any WindowHandle) -> WindowRaiseResult
 }
 
 public extension WindowSystemProvider {
+    func raise(_ window: any WindowHandle) -> WindowRaiseResult {
+        .success
+    }
+
     func liveCGWindowIDs(among candidateIDs: Set<UInt32>, forPID pid: Int32) -> Set<UInt32> {
         activeCGWindowIDs(forPID: pid)
     }

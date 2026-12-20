@@ -105,8 +105,10 @@ final class MockWindowSystem: WindowSystemProvider, @unchecked Sendable {
 
     var snapshotOverride: ((WindowIdentity) -> WindowSnapshotResult)?
     var setPositionOverride: ((WindowIdentity, CGPoint) -> WindowSetPositionResult)?
+    var raiseOverride: ((WindowIdentity) -> WindowRaiseResult)?
     var clampFirstCrossMonitorMoveFor: Set<WindowIdentity> = []
     var recordedMoves: [RecordedMove] = []
+    var recordedRaises: [WindowIdentity] = []
 
     func addWindow(_ snapshot: WindowSnapshot, focused: Bool = false) -> MockWindowHandle {
         let handle = MockWindowHandle(identity: snapshot.identity, pid: snapshot.pid)
@@ -233,6 +235,17 @@ final class MockWindowSystem: WindowSystemProvider, @unchecked Sendable {
             isPositionSettable: snap.isPositionSettable,
             windowLayer: snap.windowLayer
         )
+        return .success
+    }
+
+    func raise(_ window: any WindowHandle) -> WindowRaiseResult {
+        recordedRaises.append(window.identity)
+        if let override = raiseOverride {
+            return override(window.identity)
+        }
+        guard snapshots[window.identity] != nil else {
+            return .invalidWindow
+        }
         return .success
     }
 }

@@ -63,6 +63,10 @@ final class SettingsViewModel: ObservableObject {
         preferences = preferencesStore.update { $0.centerDialogs = center }
     }
 
+    func setRaiseNewWindows(_ raise: Bool) {
+        preferences = preferencesStore.update { $0.raiseNewWindows = raise }
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
         _ = LoginItemManager.setEnabled(enabled)
         launchAtLogin = LoginItemManager.isEnabled
@@ -150,7 +154,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         let hosting = NSHostingController(rootView: SettingsRootView(viewModel: viewModel))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 480, height: 390),
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 425),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
@@ -202,7 +206,7 @@ private struct SettingsRootView: View {
                 }
         }
         .padding(16)
-        .frame(width: 480, height: 390)
+        .frame(width: 480, height: 425)
     }
 }
 
@@ -240,6 +244,11 @@ private struct GeneralSettingsTab: View {
                 Toggle("Skip maximized windows", isOn: Binding(
                     get: { viewModel.preferences.skipMaximizedWindows },
                     set: { viewModel.setSkipMaximized($0) }
+                ))
+
+                Toggle("Bring new windows to the front", isOn: Binding(
+                    get: { viewModel.preferences.raiseNewWindows },
+                    set: { viewModel.setRaiseNewWindows($0) }
                 ))
 
                 Toggle("Also center standalone dialogs", isOn: Binding(
@@ -438,6 +447,10 @@ private struct ActivityLogTab: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(.green)
                 .font(.callout)
+        case .raised:
+            Image(systemName: "arrow.up.circle.fill")
+                .foregroundStyle(.blue)
+                .font(.callout)
         case .skipped:
             Image(systemName: "minus.circle")
                 .foregroundStyle(.secondary)
@@ -447,9 +460,12 @@ private struct ActivityLogTab: View {
 
     private func outcomeSummary(_ outcome: ActivityOutcome) -> String {
         switch outcome {
-        case let .centered(from, to, size, screenName, attempt):
+        case let .centered(from, to, size, screenName, attempt, raised):
+            let verb = raised ? "Centered & raised" : "Centered"
             let suffix = attempt > 1 ? " (stabilized #\(attempt))" : ""
-            return "Centered \(Int(size.width))×\(Int(size.height)) from (\(Int(from.x)), \(Int(from.y))) → (\(Int(to.x)), \(Int(to.y))) on \(screenName)\(suffix)"
+            return "\(verb) \(Int(size.width))×\(Int(size.height)) from (\(Int(from.x)), \(Int(from.y))) → (\(Int(to.x)), \(Int(to.y))) on \(screenName)\(suffix)"
+        case let .raised(size, reason):
+            return "Raised to front (\(Int(size.width))×\(Int(size.height)), \(reason.description.lowercased()))"
         case let .skipped(reason):
             return "Skipped: \(reason.description)"
         }

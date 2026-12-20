@@ -26,6 +26,7 @@ struct PreferencesTests {
             prefs.targetScreenMode = .mouseScreen
             prefs.skipMaximizedWindows = false
             prefs.centerDialogs = true
+            prefs.raiseNewWindows = false
             prefs.excludedBundleIDs.insert("com.example.App")
         }
 
@@ -41,6 +42,7 @@ struct PreferencesTests {
         #expect(reloaded.current.targetScreenMode == .mouseScreen)
         #expect(!reloaded.current.skipMaximizedWindows)
         #expect(reloaded.current.centerDialogs)
+        #expect(!reloaded.current.raiseNewWindows)
         #expect(reloaded.current.excludedBundleIDs == ["com.example.App"])
     }
 
@@ -71,5 +73,6 @@ struct PreferencesTests {
         #expect(reloaded.current.targetScreenMode == .activeScreen)
         #expect(reloaded.current.skipMaximizedWindows == true)
         #expect(reloaded.current.centerDialogs == false)
+        #expect(reloaded.current.raiseNewWindows == true)
     }
 }

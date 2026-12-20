@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import AutoCenterCore
 import CoreGraphics
@@ -30,6 +31,9 @@ private nonisolated(unsafe) let axModalAttrCF = kAXModalAttribute as CFString
 private nonisolated(unsafe) let axWindowsAttrCF = kAXWindowsAttribute as CFString
 private nonisolated(unsafe) let axFocusedWindowAttrCF = kAXFocusedWindowAttribute as CFString
 private nonisolated(unsafe) let axMainWindowAttrCF = kAXMainWindowAttribute as CFString
+private nonisolated(unsafe) let axMainAttrCF = kAXMainAttribute as CFString
+private nonisolated(unsafe) let axFrontmostAttrCF = kAXFrontmostAttribute as CFString
+private nonisolated(unsafe) let axRaiseActionCF = kAXRaiseAction as CFString
 
 final class AXWindowHandle: WindowHandle, @unchecked Sendable {
     let element: AXUIElement
@@ -558,6 +562,68 @@ final class AXWindowSystem: WindowSystemProvider, @unchecked Sendable {
         default:
             return .failure(code: err.rawValue)
         }
+    }
+
+    func raise(_ window: any WindowHandle) -> WindowRaiseResult {
+        guard let handle = window as? AXWindowHandle else {
+            return .invalidWindow
+        }
+
+        let element = handle.element
+        let appElement = cachedAppElement(forPID: handle.pid)
+
+        // 1. Promote this window within its owning app BEFORE bringing the app forward
+        // so an older window of the same app does not flash on top first.
+        let mainErr = AXUIElementSetAttributeValue(element, axMainAttrCF, kCFBooleanTrue)
+        if mainErr == .apiDisabled {
+            return .permissionDenied
+        }
+        if mainErr == .invalidUIElement {
+            return .invalidWindow
+        }
+
+        let raiseErr = AXUIElementPerformAction(element, axRaiseActionCF)
+        if raiseErr == .apiDisabled {
+            return .permissionDenied
+        }
+        if raiseErr == .invalidUIElement {
+            return .invalidWindow
+        }
+
+        // 2. If the owning app is not currently frontmost (e.g. a document opened from
+        // Finder while Finder stayed active), bring the owning app to the front.
+        let runningApp = NSRunningApplication(processIdentifier: handle.pid)
+        var didSetFrontmost = false
+        var didActivateApp = false
+
+        if runningApp?.isActive != true {
+            if runningApp?.isHidden == true {
+                _ = runningApp?.unhide()
+            }
+
+            let frontmostErr = AXUIElementSetAttributeValue(appElement, axFrontmostAttrCF, kCFBooleanTrue)
+            if frontmostErr == .apiDisabled {
+                return .permissionDenied
+            }
+            didSetFrontmost = (frontmostErr == .success)
+
+            if let runningApp {
+                if #available(macOS 14.0, *) {
+                    didActivateApp = runningApp.activate()
+                } else {
+                    didActivateApp = runningApp.activate(options: .activateIgnoringOtherApps)
+                }
+            }
+
+            // Re-raise the specific new window after activation so it remains above any
+            // previously active window of the same application.
+            _ = AXUIElementPerformAction(element, axRaiseActionCF)
+        }
+
+        if raiseErr == .success || didSetFrontmost || didActivateApp {
+            return .success
+        }
+        return .failure(code: raiseErr.rawValue)
     }
 
     // MARK: - Private Helpers

@@ -218,8 +218,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         engine.onActivityEvent = { [weak self] latest in
             switch latest.outcome {
-            case let .centered(from, to, size, screenName, attempt):
-                Self.logger.info("Centered \(latest.appName, privacy: .public) (\(Int(size.width))x\(Int(size.height))) from (\(Int(from.x)),\(Int(from.y))) to (\(Int(to.x)),\(Int(to.y))) on \(screenName, privacy: .public) [attempt \(attempt)]")
+            case let .centered(from, to, size, screenName, attempt, raised):
+                let action = raised ? "Centered & raised" : "Centered"
+                Self.logger.info("\(action, privacy: .public) \(latest.appName, privacy: .public) (\(Int(size.width))x\(Int(size.height))) from (\(Int(from.x)),\(Int(from.y))) to (\(Int(to.x)),\(Int(to.y))) on \(screenName, privacy: .public) [attempt \(attempt)]")
+            case let .raised(size, reason):
+                Self.logger.info("Raised \(latest.appName, privacy: .public) (\(Int(size.width))x\(Int(size.height))) to front (\(reason.description, privacy: .public))")
             case let .skipped(reason):
                 Self.logger.debug("Skipped \(latest.appName, privacy: .public): \(reason.description, privacy: .public)")
             }

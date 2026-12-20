@@ -39,6 +39,7 @@ public struct AppPreferences: Equatable, Codable, Sendable {
     public var targetScreenMode: TargetScreenMode
     public var skipMaximizedWindows: Bool
     public var centerDialogs: Bool
+    public var raiseNewWindows: Bool
     public var excludedBundleIDs: Set<String>
 
     public init(
@@ -46,12 +47,14 @@ public struct AppPreferences: Equatable, Codable, Sendable {
         targetScreenMode: TargetScreenMode = .windowScreen,
         skipMaximizedWindows: Bool = true,
         centerDialogs: Bool = false,
+        raiseNewWindows: Bool = true,
         excludedBundleIDs: Set<String> = []
     ) {
         self.isEnabled = isEnabled
         self.targetScreenMode = targetScreenMode
         self.skipMaximizedWindows = skipMaximizedWindows
         self.centerDialogs = centerDialogs
+        self.raiseNewWindows = raiseNewWindows
         self.excludedBundleIDs = excludedBundleIDs
     }
 
@@ -190,6 +193,7 @@ public final class PreferencesStore: @unchecked Sendable {
         static let targetScreenMode = "autocenter.targetScreenMode"
         static let skipMaximizedWindows = "autocenter.skipMaximizedWindows"
         static let centerDialogs = "autocenter.centerDialogs"
+        static let raiseNewWindows = "autocenter.raiseNewWindows"
         static let excludedBundleIDs = "autocenter.excludedBundleIDs"
     }
 
@@ -279,12 +283,14 @@ public final class PreferencesStore: @unchecked Sendable {
         let mode = TargetScreenMode(rawValue: rawMode) ?? .windowScreen
         let skipMaximized = defaults.object(forKey: Keys.skipMaximizedWindows) as? Bool ?? true
         let centerDialogs = defaults.object(forKey: Keys.centerDialogs) as? Bool ?? false
+        let raiseNewWindows = defaults.object(forKey: Keys.raiseNewWindows) as? Bool ?? true
         let excludedList = defaults.stringArray(forKey: Keys.excludedBundleIDs) ?? []
         return AppPreferences(
             isEnabled: isEnabled,
             targetScreenMode: mode,
             skipMaximizedWindows: skipMaximized,
             centerDialogs: centerDialogs,
+            raiseNewWindows: raiseNewWindows,
             excludedBundleIDs: Set(excludedList)
         )
     }
@@ -301,6 +307,9 @@ public final class PreferencesStore: @unchecked Sendable {
         }
         if prefs.centerDialogs != previous.centerDialogs {
             defaults.set(prefs.centerDialogs, forKey: Keys.centerDialogs)
+        }
+        if prefs.raiseNewWindows != previous.raiseNewWindows {
+            defaults.set(prefs.raiseNewWindows, forKey: Keys.raiseNewWindows)
         }
         if prefs.excludedBundleIDs != previous.excludedBundleIDs {
             defaults.set(Array(prefs.excludedBundleIDs).sorted(), forKey: Keys.excludedBundleIDs)

@@ -5,6 +5,7 @@ A lightweight, native macOS menu bar utility that automatically centers every ne
 ## Features
 
 - **Instant, event-driven centering**: Uses macOS `AXObserver` on a dedicated `.userInteractive` background `CFRunLoop` thread—zero polling loops and 0.0% idle CPU.
+- **Brings new windows to the front**: Automatically raises newly opened windows (including maximized or already-centered documents opened from Finder) and activates their owning app so they don't stay buried behind the previous window.
 - **Ultra-lightweight**: Pure Swift + AppKit, zero third-party dependencies, ~496 KB Release binary, `LSUIElement` menu bar agent (no Dock icon, no Cmd+Tab clutter).
 - **Multi-monitor & Dock aware**: Converts AppKit screen coordinates to Quartz/AX top-left coordinates accurately across arbitrary monitor layouts (left/right/above/below primary, notches, left/right/bottom Docks) and clamps oversized windows so titlebars are never hidden behind the menu bar or Dock.
 - **Handles real-world app quirks**:
